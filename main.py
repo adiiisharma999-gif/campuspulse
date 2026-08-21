@@ -13,9 +13,9 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "campuspulse.db"
+DB_PATH = "/tmp/campuspulse.db"
 UPLOAD_DIR = Path("/tmp/uploads")
-UPLOAD_DIR.mkdir(exist_ok=True)
+UPLOAD_DIR.mkdir(parents=True,exist_ok=True)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("CAMPUSPULSE_SECRET", "change-this-secret-in-production")
