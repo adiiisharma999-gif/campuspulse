@@ -1,5 +1,4 @@
-
-import os
+ import os
 import sqlite3
 import time
 from functools import wraps
@@ -15,7 +14,7 @@ from werkzeug.utils import secure_filename
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = "/tmp/campuspulse.db"
 UPLOAD_DIR = Path("/tmp/uploads")
-UPLOAD_DIR.mkdir(parents=True,exist_ok=True)
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("CAMPUSPULSE_SECRET", "change-this-secret-in-production")
@@ -47,7 +46,37 @@ CREATE TABLE IF NOT EXISTS users (
     is_verified INTEGER DEFAULT 0,
     is_admin INTEGER DEFAULT 0,
     reputation INTEGER DEFAULT 0,
+    karma_points INTEGER DEFAULT 20,
     created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS marketplace_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    listing_type TEXT NOT NULL DEFAULT 'swap',
+    karma_price INTEGER DEFAULT 0,
+    image TEXT,
+    status TEXT NOT NULL DEFAULT 'available',
+    claimed_by INTEGER,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id),
+    FOREIGN KEY(claimed_by) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS rescue_food (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    posted_by INTEGER NOT NULL,
+    dish_name TEXT NOT NULL,
+    quantity TEXT NOT NULL,
+    location TEXT NOT NULL,
+    pickup_start INTEGER NOT NULL,
+    pickup_end INTEGER NOT NULL,
+    claimed_by INTEGER,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(posted_by) REFERENCES users(id),
+    FOREIGN KEY(claimed_by) REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS posts (
@@ -137,7 +166,9 @@ textarea{min-height:100px;resize:vertical}label{font-size:13px;font-weight:600}.
 <header class="top"><nav class="nav">
 <a class="brand" href="{{url_for('home')}}">Campus<span>Pulse</span></a>
 <div class="navlinks">
-<a href="{{url_for('home')}}">Home</a><a href="{{url_for('campus')}}">📍 Campus</a><a href="{{url_for('new_post')}}" class="primary">＋ Post</a>
+<a href="{{url_for('home')}}">Home</a><a href="{{url_for('campus')}}">📍 Campus</a>
+<a href="{{url_for('messmeter')}}">🍽 Mess meter</a><a href="{{url_for('marketplace')}}">🔁 Marketplace</a><a href="{{url_for('rescue')}}">♻️ Rescue</a>
+<a href="{{url_for('new_post')}}" class="primary">＋ Post</a>
 {% if session.get('user_id') %}<a href="{{url_for('profile')}}">Profile</a><a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a>{% endif %}
 </div>
 </nav></header>
@@ -158,6 +189,9 @@ def db():
 def init_db():
     conn = db()
     conn.executescript(SCHEMA)
+    cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
+    if "karma_points" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN karma_points INTEGER DEFAULT 20")
     conn.commit()
     conn.close()
 
@@ -190,6 +224,38 @@ def admin_required(fn):
 
 def reputation(conn, user_id, amount):
     conn.execute("UPDATE users SET reputation=MAX(0,reputation+?) WHERE id=?", (amount, user_id))
+
+def karma(conn, user_id, amount):
+    conn.execute("UPDATE users SET karma_points=MAX(0,karma_points+?) WHERE id=?", (amount, user_id))
+
+def mess_meter_score(conn):
+    """A live 1-10 trust score for the mess, built from recent Mess/Food posts.
+    Urgent food-safety reports hurt the score more than routine complaints;
+    resolved reports partially recover it."""
+    cutoff = int(time.time()) - 24 * 3600
+    rows = conn.execute(
+        """SELECT urgency, status FROM posts
+           WHERE category='Mess/Food' AND created_at>=? ORDER BY created_at DESC""",
+        (cutoff,),
+    ).fetchall()
+    score = 10.0
+    for r in rows:
+        penalty = 2.0 if r["urgency"] == "Urgent" else 0.5
+        if r["status"] == "Resolved":
+            penalty *= 0.4
+        score -= penalty
+    score = max(1.0, min(10.0, score))
+    if score >= 8:
+        label, color = "Looking good", "status"
+    elif score >= 5:
+        label, color = "Some complaints", "pill"
+    else:
+        label, color = "Multiple reports", "urgent"
+    recent = conn.execute(
+        """SELECT p.*, u.name FROM posts p JOIN users u ON u.id=p.user_id
+           WHERE p.category='Mess/Food' ORDER BY p.created_at DESC LIMIT 5"""
+    ).fetchall()
+    return {"score": round(score, 1), "label": label, "color": color, "recent": recent, "count": len(rows)}
 
 def notify(conn, user_id, text):
     conn.execute("INSERT INTO notifications(user_id,text,created_at) VALUES(?,?,?)",
@@ -224,6 +290,7 @@ def home():
     ranks = conn.execute("SELECT username,name,reputation FROM users ORDER BY reputation DESC LIMIT 5").fetchall()
     alerts = conn.execute("""SELECT * FROM posts WHERE urgency='Urgent' AND status!='Resolved'
                              ORDER BY created_at DESC LIMIT 4""").fetchall()
+    mm = mess_meter_score(conn)
     conn.close()
 
     cards = ""
@@ -266,6 +333,9 @@ def home():
       {cards}
     </main>
     <aside class="side">
+      <div class="card"><h3>🍽 Mess meter</h3><div class="row space">
+      <div class="metric">{mm["score"]}<span style="font-size:14px">/10</span></div><span class="pill {mm["color"]}">{mm["label"]}</span></div>
+      <a class="btn" style="width:100%;display:block;text-align:center;margin-top:8px" href="{url_for('messmeter')}">View details →</a></div>
       <div class="card"><h3>🚨 Live alerts</h3>{alert_html or '<div class="muted">No urgent alerts.</div>'}</div>
       <div class="card"><h3>🏆 Top contributors</h3>{rank_html or '<div class="muted">No contributors yet.</div>'}</div>
       <div class="card"><h3>Campus principle</h3><b>USEFULNESS > VIRALITY</b><p class="muted">Quality contributions matter more than posting frequency.</p></div>
@@ -440,6 +510,213 @@ def alerts():
     html="".join(f'<div class="card"><span class="pill urgent">🚨 URGENT</span><h2>{esc(r["title"])}</h2><p>📍 {esc(r["location"])}</p><p>{esc(r["description"])}</p><a class="btn primary" href="/post/{r["id"]}">Open alert</a></div>' for r in rows)
     return render_template_string(PAGE, content=f"<h1>🔔 Live alerts</h1><p class='muted'>Only unresolved urgent posts appear here.</p>{html or '<div class=\"card empty\">No active urgent alerts.</div>'}")
 
+@app.route("/messmeter")
+def messmeter():
+    conn = db()
+    m = mess_meter_score(conn)
+    conn.close()
+    recent_html = "".join(
+        f'''<div class="card"><div class="row space"><b>{esc(r["name"])}</b>
+        <span class="pill {"urgent" if r["urgency"]=="Urgent" else ""}">{r["urgency"]}</span></div>
+        <p class="muted">{time_ago(r["created_at"])} · {r["status"]}</p>
+        <p>{esc(r["title"])}</p></div>'''
+        for r in m["recent"]
+    )
+    content = f"""
+    <div class="card hero"><h1>🍽 Mess meter</h1>
+    <p class="muted">A live trust score built from the last 24 hours of Mess/Food reports. Check it before you walk over.</p></div>
+    <div class="grid"><main>
+      <div class="card" style="text-align:center"><div class="metric" style="font-size:56px">{m["score"]}<span style="font-size:20px">/10</span></div>
+      <span class="pill {m["color"]}">{m["label"]}</span><p class="muted" style="margin-top:10px">{m["count"]} mess reports in the last 24 hours</p></div>
+      <h2>Recent mess reports</h2>{recent_html or '<div class="card empty">No mess reports in the last 24 hours. Score resets to a clean 10.</div>'}
+    </main>
+    <aside class="side"><div class="card"><h3>How the score works</h3>
+    <p class="muted">Every unresolved report lowers the score. Urgent food-safety reports (like a foreign object) cost more than a routine complaint. Marking a report resolved recovers most of its penalty.</p></div>
+    <div class="card"><a class="btn primary" style="width:100%;display:block;text-align:center"
+    href="{url_for('new_post')}">Report a mess issue</a></div></aside></div>
+    """
+    return render_template_string(PAGE, content=content)
+
+@app.route("/marketplace")
+def marketplace():
+    conn = db()
+    items = conn.execute(
+        """SELECT m.*, u.name FROM marketplace_items m JOIN users u ON u.id=m.user_id
+           WHERE m.status='available' ORDER BY m.created_at DESC"""
+    ).fetchall()
+    conn.close()
+    type_label = {"swap": "🔁 Swap", "giveaway": "🎁 Giveaway", "sale": "💰 For karma"}
+    cards = "".join(
+        f'''<div class="card"><div class="row space"><h3>{esc(i["title"])}</h3>
+        <span class="pill">{type_label.get(i["listing_type"],"Item")}</span></div>
+        <p class="muted">Listed by {esc(i["name"])} · {time_ago(i["created_at"])}</p>
+        <p>{esc(i["description"])}</p>
+        <div class="actions"><b>{i["karma_price"]} karma</b>
+        <form method="post" action="{url_for('claim_item', item_id=i['id'])}"><button class="btn primary">Claim</button></form></div></div>'''
+        for i in items
+    )
+    content = f"""
+    <div class="card hero"><div class="row space"><div><h1>🔁 Karma marketplace</h1>
+    <p class="muted">Swap, give away, or trade hostel items for karma points instead of cash.</p></div>
+    <a class="btn primary" href="{url_for('new_item')}">＋ List an item</a></div></div>
+    <div class="grid"><main>{cards or '<div class="card empty">No items listed yet. Be the first to list something.</div>'}</main>
+    <aside class="side"><div class="card"><h3>Your karma</h3>
+    <div class="metric">{(current_user() or {}).get("karma_points","–") if current_user() else "–"}</div>
+    <p class="muted">Earned by listing items others claim, or by handing off stuff you no longer need.</p></div></aside></div>
+    """
+    return render_template_string(PAGE, content=content)
+
+@app.route("/marketplace/new", methods=["GET", "POST"])
+@login_required
+def new_item():
+    if request.method == "POST":
+        title = request.form["title"].strip()
+        description = request.form["description"].strip()
+        listing_type = request.form.get("listing_type", "swap")
+        karma_price = int(request.form.get("karma_price") or 0)
+        if not title or not description:
+            flash("Title and description are required.")
+            return redirect(url_for("new_item"))
+        image_file = request.files.get("image")
+        filename = None
+        if image_file and image_file.filename:
+            ext = Path(secure_filename(image_file.filename)).suffix.lower()
+            if ext not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
+                flash("Only image files are allowed.")
+                return redirect(url_for("new_item"))
+            filename = f"{int(time.time())}_{secure_filename(image_file.filename)}"
+            image_file.save(UPLOAD_DIR / filename)
+        conn = db()
+        conn.execute(
+            """INSERT INTO marketplace_items(user_id,title,description,listing_type,karma_price,image,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (session["user_id"], title, description, listing_type, karma_price, filename, int(time.time())),
+        )
+        conn.commit(); conn.close()
+        flash("Listed on the karma marketplace.")
+        return redirect(url_for("marketplace"))
+    content = f"""
+    <div class="card" style="max-width:650px;margin:auto"><h2>＋ List an item</h2>
+    <p class="muted">Swap, give away, or trade for karma instead of cash.</p>
+    <form method="post" enctype="multipart/form-data">
+    <label>Title</label><input name="title" placeholder="e.g. Study lamp, barely used" required>
+    <label>Description</label><textarea name="description" placeholder="Condition, why you're letting it go..." required></textarea>
+    <label>Listing type</label><select name="listing_type">
+    <option value="swap">Swap for something else</option>
+    <option value="giveaway">Giveaway (free)</option>
+    <option value="sale">For karma points</option></select>
+    <label>Karma price (0 for swap/giveaway)</label><input type="number" name="karma_price" min="0" value="0">
+    <label>Photo (optional)</label><input type="file" name="image" accept="image/*">
+    <button class="btn primary" style="width:100%">List item</button></form></div>"""
+    return render_template_string(PAGE, content=content)
+
+@app.post("/marketplace/<int:item_id>/claim")
+@login_required
+def claim_item(item_id):
+    conn = db()
+    item = conn.execute("SELECT * FROM marketplace_items WHERE id=? AND status='available'", (item_id,)).fetchone()
+    if not item:
+        flash("That item is no longer available."); conn.close()
+        return redirect(url_for("marketplace"))
+    if item["user_id"] == session["user_id"]:
+        flash("You can't claim your own listing."); conn.close()
+        return redirect(url_for("marketplace"))
+    claimer = conn.execute("SELECT karma_points FROM users WHERE id=?", (session["user_id"],)).fetchone()
+    if claimer["karma_points"] < item["karma_price"]:
+        flash("Not enough karma points for this item."); conn.close()
+        return redirect(url_for("marketplace"))
+    conn.execute(
+        "UPDATE marketplace_items SET status='claimed', claimed_by=? WHERE id=?",
+        (session["user_id"], item_id),
+    )
+    karma(conn, session["user_id"], -item["karma_price"])
+    karma(conn, item["user_id"], item["karma_price"] + 2)
+    reputation(conn, item["user_id"], 3)
+    notify(conn, item["user_id"], f"Your listing '{item['title']}' was claimed")
+    conn.commit(); conn.close()
+    flash("Item claimed. Coordinate pickup with the lister.")
+    return redirect(url_for("marketplace"))
+
+@app.route("/rescue")
+def rescue():
+    conn = db()
+    now = int(time.time())
+    items = conn.execute(
+        """SELECT r.*, u.name FROM rescue_food r JOIN users u ON u.id=r.posted_by
+           WHERE r.claimed_by IS NULL AND r.pickup_end>? ORDER BY r.pickup_end ASC""",
+        (now,),
+    ).fetchall()
+    conn.close()
+    cards = "".join(
+        f'''<div class="card"><div class="row space"><h3>{esc(r["dish_name"])}</h3>
+        <span class="pill status">Free</span></div>
+        <p class="muted">📍 {esc(r["location"])} · {esc(r["quantity"])}</p>
+        <p class="muted">Pickup window closes in {max(0,(r["pickup_end"]-now)//60)} min</p>
+        <div class="actions"><form method="post" action="{url_for('claim_rescue', rescue_id=r['id'])}">
+        <button class="btn primary">Claim this food</button></form></div></div>'''
+        for r in items
+    )
+    content = f"""
+    <div class="card hero"><div class="row space"><div><h1>♻️ Food rescue board</h1>
+    <p class="muted">Surplus mess food, free for claiming before it gets wasted.</p></div>
+    {'<a class="btn primary" href="'+url_for('new_rescue')+'">＋ Post surplus</a>' if current_user() and current_user()["is_admin"] else ''}</div></div>
+    <div class="grid"><main>{cards or '<div class="card empty">Nothing to rescue right now. Check back after the next meal.</div>'}</main>
+    <aside class="side"><div class="card"><h3>How it works</h3>
+    <p class="muted">Mess staff post leftover food with a pickup window. First student to claim it gets notified where to collect it.</p></div></aside></div>
+    """
+    return render_template_string(PAGE, content=content)
+
+@app.route("/rescue/new", methods=["GET", "POST"])
+@admin_required
+def new_rescue():
+    if request.method == "POST":
+        dish_name = request.form["dish_name"].strip()
+        quantity = request.form["quantity"].strip()
+        location = request.form["location"]
+        minutes = int(request.form.get("minutes") or 30)
+        if not dish_name or not quantity:
+            flash("Dish name and quantity are required.")
+            return redirect(url_for("new_rescue"))
+        now = int(time.time())
+        conn = db()
+        conn.execute(
+            """INSERT INTO rescue_food(posted_by,dish_name,quantity,location,pickup_start,pickup_end,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (session["user_id"], dish_name, quantity, location, now, now + minutes * 60, now),
+        )
+        conn.commit(); conn.close()
+        flash("Posted to the food rescue board.")
+        return redirect(url_for("rescue"))
+    content = f"""
+    <div class="card" style="max-width:650px;margin:auto"><h2>＋ Post surplus food</h2>
+    <form method="post">
+    <label>Dish name</label><input name="dish_name" placeholder="e.g. Paneer butter masala" required>
+    <label>Quantity</label><input name="quantity" placeholder="e.g. Serves about 20" required>
+    <label>Location</label><select name="location">{''.join(f'<option>{esc(l)}</option>' for l in LOCATIONS)}</select>
+    <label>Pickup window</label><select name="minutes">
+    <option value="15">Next 15 minutes</option><option value="30" selected>Next 30 minutes</option>
+    <option value="60">Next hour</option></select>
+    <button class="btn primary" style="width:100%">Post to rescue board</button></form></div>"""
+    return render_template_string(PAGE, content=content)
+
+@app.post("/rescue/<int:rescue_id>/claim")
+@login_required
+def claim_rescue(rescue_id):
+    conn = db()
+    r = conn.execute(
+        "SELECT * FROM rescue_food WHERE id=? AND claimed_by IS NULL AND pickup_end>?",
+        (rescue_id, int(time.time())),
+    ).fetchone()
+    if not r:
+        flash("That posting already expired or was claimed."); conn.close()
+        return redirect(url_for("rescue"))
+    conn.execute("UPDATE rescue_food SET claimed_by=? WHERE id=?", (session["user_id"], rescue_id))
+    reputation(conn, session["user_id"], 1)
+    notify(conn, r["posted_by"], f"{r['dish_name']} was claimed off the rescue board")
+    conn.commit(); conn.close()
+    flash(f"Claimed. Head to {r['location']} to pick it up.")
+    return redirect(url_for("rescue"))
+
 @app.route("/profile")
 @login_required
 def profile():
@@ -455,7 +732,10 @@ def profile():
     badges_html=" ".join(f'<span class="pill">{b}</span>' for b in badges) or '<span class="muted">Earn your first badge by helping someone.</span>'
     content=f"""<div class="card hero"><div class="row"><div class="avatar" style="width:60px;height:60px;font-size:24px">{u["name"][0].upper()}</div><div><h1>{esc(u["name"])}</h1><p class="muted">@{esc(u["username"])} · {esc(u["department"])} · {esc(u["year"])}</p></div></div>
     <div class="row" style="margin-top:15px">{badges_html}</div></div>
-    <div class="grid"><main><div class="card"><div class="metric">{u["reputation"]}</div><div class="muted">Campus Reputation</div></div>
+    <div class="grid"><main><div class="row">
+    <div class="card" style="flex:1"><div class="metric">{u["reputation"]}</div><div class="muted">Campus Reputation</div></div>
+    <div class="card" style="flex:1"><div class="metric">{u["karma_points"]}</div><div class="muted">Karma Points</div><a class="btn" href="{url_for('marketplace')}">Marketplace →</a></div>
+    </div>
     <h2>Your contributions</h2>{''.join(f'<div class="card"><b>{esc(p["title"])}</b><p class="muted">👍 {p["useful_count"]} · ✓ {p["solved_count"]} · {p["status"]}</p></div>' for p in posts) or '<div class="card empty">You have not posted yet.</div>'}</main>
     <aside class="side"><div class="card"><h3>Reputation philosophy</h3><p class="muted">Helpful posts, accurate reports and solved problems build reputation. Spam and false reports reduce it.</p></div></aside></div>"""
     return render_template_string(PAGE, content=content)
