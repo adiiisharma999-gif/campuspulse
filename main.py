@@ -614,6 +614,9 @@ def init_db():
     conn.commit()
     conn.close()
 
+# Initialize DB tables on startup (required for serverless/Vercel WSGI loaders)
+init_db()
+
 def current_user():
     if not session.get("user_id"):
         return None
