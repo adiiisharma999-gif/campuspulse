@@ -1,4 +1,4 @@
- import os
+import os
 import sqlite3
 import time
 from functools import wraps
@@ -561,7 +561,7 @@ def marketplace():
     <a class="btn primary" href="{url_for('new_item')}">＋ List an item</a></div></div>
     <div class="grid"><main>{cards or '<div class="card empty">No items listed yet. Be the first to list something.</div>'}</main>
     <aside class="side"><div class="card"><h3>Your karma</h3>
-    <div class="metric">{(current_user() or {}).get("karma_points","–") if current_user() else "–"}</div>
+    <div class="metric">{current_user()["karma_points"] if current_user() else "–"}</div>
     <p class="muted">Earned by listing items others claim, or by handing off stuff you no longer need.</p></div></aside></div>
     """
     return render_template_string(PAGE, content=content)
