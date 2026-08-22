@@ -562,7 +562,8 @@ label{font-size:13.5px;font-weight:600;color:#334155}
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
         <span>Post</span>
       </a>
-      {% if session.get('user_id') %}
+      {% if me %}
+        {% if me.is_admin %}<a class="btn-auth-subtle" href="{{url_for('admin')}}" style="color:var(--accent);font-weight:700;">Admin</a>{% endif %}
         <a class="btn-auth" href="{{url_for('profile')}}">Profile</a>
         <a class="btn-auth-subtle" href="{{url_for('logout')}}">Logout</a>
       {% else %}
@@ -1869,5 +1870,6 @@ def esc(value):
 
 if __name__ == "__main__":
     init_db()
-    print("CampusPulse running at http://127.0.0.1:5000")
-    app.run(debug=True, host="127.0.0.1", port=5000)
+    port = int(os.environ.get("PORT", 5001))
+    print(f"CampusPulse running at http://127.0.0.1:{port}")
+    app.run(debug=True, host="127.0.0.1", port=port)
