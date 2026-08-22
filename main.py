@@ -1,6 +1,7 @@
 import os
 import sqlite3
 import time
+import urllib.parse
 from functools import wraps
 from pathlib import Path
 
@@ -47,7 +48,18 @@ CREATE TABLE IF NOT EXISTS users (
     is_admin INTEGER DEFAULT 0,
     reputation INTEGER DEFAULT 0,
     karma_points INTEGER DEFAULT 20,
-    created_at INTEGER NOT NULL
+    referral_code TEXT UNIQUE,
+    referred_by INTEGER,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(referred_by) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS marketplace_items (
@@ -586,6 +598,18 @@ def init_db():
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()]
     if "karma_points" not in cols:
         conn.execute("ALTER TABLE users ADD COLUMN karma_points INTEGER DEFAULT 20")
+    if "referral_code" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN referral_code TEXT")
+    if "referred_by" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN referred_by INTEGER")
+    conn.commit()
+
+    # Backfill referral codes for any existing users without a referral code
+    users_no_code = conn.execute("SELECT id, username FROM users WHERE referral_code IS NULL OR referral_code=''").fetchall()
+    for u in users_no_code:
+        clean_user = "".join(c for c in u["username"] if c.isalnum()).upper()[:4] or "CAMP"
+        code = f"CP-{clean_user}{u['id']:02d}"
+        conn.execute("UPDATE users SET referral_code=? WHERE id=?", (code, u["id"]))
     conn.commit()
     conn.close()
 
@@ -739,35 +763,108 @@ def home():
 
 @app.route("/register", methods=["GET","POST"])
 def register():
+    ref_param = request.args.get("ref", "").strip().upper()
     if request.method == "POST":
-        name=request.form["name"].strip(); username=request.form["username"].strip().lower()
-        email=request.form["email"].strip().lower(); password=request.form["password"]
-        department=request.form["department"]; year=request.form["year"]
-        if not all([name,username,email,password]): flash("Fill every required field."); return redirect(url_for("register"))
+        name = request.form["name"].strip()
+        username = request.form["username"].strip().lower()
+        email = request.form["email"].strip().lower()
+        password = request.form["password"]
+        department = request.form["department"]
+        year = request.form["year"]
+        referral_code_input = request.form.get("referral_code", "").strip().upper()
+
+        if not all([name, username, email, password]):
+            flash("Fill every required field.")
+            return redirect(url_for("register", ref=referral_code_input))
+
         verified = int(email.endswith("@" + UNIVERSITY_DOMAIN))
-        conn=db()
+        conn = db()
+
+        # Check if a valid referral code was provided
+        referrer = None
+        if referral_code_input:
+            referrer = conn.execute(
+                "SELECT id, name, username, referral_code FROM users WHERE UPPER(referral_code)=? OR UPPER(username)=?",
+                (referral_code_input, referral_code_input)
+            ).fetchone()
+
+        # Determine starting karma and reputation based on referral bonus
+        starting_karma = 30 if referrer else 20  # +10 Welcome Bonus for using referral
+        starting_rep = 15 if referrer else 10    # +5 Bonus Reputation
+        referred_by_id = referrer["id"] if referrer else None
+
         try:
-            conn.execute("""INSERT INTO users(username,email,password_hash,name,department,year,is_verified,created_at)
-                            VALUES(?,?,?,?,?,?,?,?)""",
-                         (username,email,generate_password_hash(password),name,department,year,verified,int(time.time())))
+            cur = conn.execute(
+                """INSERT INTO users(username, email, password_hash, name, department, year, is_verified, karma_points, reputation, referred_by, created_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (username, email, generate_password_hash(password), name, department, year, verified, starting_karma, starting_rep, referred_by_id, int(time.time()))
+            )
+            new_uid = cur.lastrowid
+            # Assign personal referral code
+            clean_user = "".join(c for c in username if c.isalnum()).upper()[:4] or "CAMP"
+            my_ref_code = f"CP-{clean_user}{new_uid:02d}"
+            conn.execute("UPDATE users SET referral_code=? WHERE id=?", (my_ref_code, new_uid))
+
+            # Reward the referrer with +15 Karma points and +5 Reputation
+            if referrer:
+                conn.execute(
+                    "UPDATE users SET karma_points = karma_points + 15, reputation = reputation + 5 WHERE id = ?",
+                    (referrer["id"],)
+                )
+                notify(conn, referrer["id"], f"🎉 {name} joined CampusPulse using your invite code! You earned +15 Karma points & +5 Reputation.")
+
             conn.commit()
         except sqlite3.IntegrityError:
-            conn.close(); flash("Username or email already exists."); return redirect(url_for("register"))
-        uid=conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()["id"]
-        conn.execute("UPDATE users SET reputation=10 WHERE id=?", (uid,))
-        conn.commit(); conn.close()
-        flash("Account created. University-domain emails are automatically marked verified in this MVP.")
+            conn.close()
+            flash("Username or email already exists.")
+            return redirect(url_for("register", ref=referral_code_input))
+
+        conn.close()
+
+        if referrer:
+            flash(f"🎉 Account created! Applied referral code from {referrer['name']} (+10 Bonus Karma Points added).")
+        else:
+            flash("Account created! Welcome to CampusPulse.")
         return redirect(url_for("login"))
-    content = """
-    <div class="card" style="max-width:560px;margin:auto"><h2>Join CampusPulse</h2><p class="muted">Use your university email for verification.</p>
-    <form method="post">
-    <label>Name</label><input name="name" required>
-    <label>Username</label><input name="username" required pattern="[A-Za-z0-9_.-]+">
-    <label>University email</label><input type="email" name="email" required>
-    <label>Password</label><input type="password" name="password" required minlength="6">
-    <label>Department</label><select name="department">""" + "".join(f"<option>{d}</option>" for d in DEPARTMENTS) + """</select>
-    <label>Year</label><select name="year"><option>1st</option><option>2nd</option><option>3rd</option><option>4th</option><option>PG</option></select>
-    <button class="btn primary" style="width:100%">Create account</button></form></div>"""
+
+    content = f"""
+    <div class="card" style="max-width:560px;margin:auto">
+      <div class="row space">
+        <h2>Join CampusPulse</h2>
+        {f'<span class="pill status" style="font-weight:700;">🎁 Referral Bonus: +10 Karma</span>' if ref_param else ''}
+      </div>
+      <p class="muted">Use your university email for verification.</p>
+      <form method="post">
+        <label>Name *</label>
+        <input name="name" placeholder="Alex Rivers" required>
+        
+        <label>Username *</label>
+        <input name="username" placeholder="alex_rivers" required pattern="[A-Za-z0-9_.-]+">
+        
+        <label>University email *</label>
+        <input type="email" name="email" placeholder="student@{UNIVERSITY_DOMAIN}" required>
+        
+        <label>Password *</label>
+        <input type="password" name="password" placeholder="••••••••" required minlength="6">
+        
+        <div class="row" style="gap:12px;">
+          <div style="flex:1;">
+            <label>Department *</label>
+            <select name="department">{''.join(f'<option>{d}</option>' for d in DEPARTMENTS)}</select>
+          </div>
+          <div style="flex:1;">
+            <label>Year *</label>
+            <select name="year"><option>1st</option><option>2nd</option><option>3rd</option><option>4th</option><option>PG</option></select>
+          </div>
+        </div>
+
+        <label>Referral Code <span class="muted" style="font-weight:400;">(Optional — enter a friend's code for +10 bonus Karma!)</span></label>
+        <input name="referral_code" value="{esc(ref_param)}" placeholder="e.g. CP-JOHN01" style="font-weight:600;letter-spacing:0.5px;">
+
+        <button class="btn primary" style="width:100%;margin-top:8px;padding:12px;">Create account & Claim Karma</button>
+      </form>
+    </div>
+    """
     return render_template_string(PAGE, content=content)
 
 @app.route("/login", methods=["GET","POST"])
@@ -954,9 +1051,16 @@ def marketplace():
     <p class="muted">Swap, give away, or trade hostel items for karma points instead of cash.</p></div>
     <a class="btn primary" href="{url_for('new_item')}">＋ List an item</a></div></div>
     <div class="grid"><main>{cards or '<div class="card empty">No items listed yet. Be the first to list something.</div>'}</main>
-    <aside class="side"><div class="card"><h3>Your karma</h3>
-    <div class="metric">{current_user()["karma_points"] if current_user() else "–"}</div>
-    <p class="muted">Earned by listing items others claim, or by handing off stuff you no longer need.</p></div></aside></div>
+    <aside class="side">
+      <div class="card"><h3>Your karma</h3>
+      <div class="metric">{current_user()["karma_points"] if current_user() else "–"}</div>
+      <p class="muted">Earned by listing items, or by inviting friends with your referral link.</p></div>
+      <div class="card" style="background:#f5f7ff;border:1px solid #c7d2fe;">
+        <h3>🎁 Need More Karma?</h3>
+        <p class="muted small">Invite fellow students to CampusPulse. You get <b>+15 Karma Points</b> for every friend who joins!</p>
+        <a class="btn primary" style="width:100%;display:block;text-align:center;margin-top:8px;" href="{url_for('profile')}">Get Invite Link →</a>
+      </div>
+    </aside></div>
     """
     return render_template_string(PAGE, content=content)
 
@@ -1114,24 +1218,124 @@ def claim_rescue(rescue_id):
 @app.route("/profile")
 @login_required
 def profile():
-    u=current_user(); conn=db()
-    posts=conn.execute("SELECT * FROM posts WHERE user_id=? ORDER BY created_at DESC",(u["id"],)).fetchall()
-    badges=[]
-    if len(posts)>=1: badges.append("🌱 First Contribution")
-    if u["reputation"]>=25: badges.append("⭐ Helpful Student")
-    if u["reputation"]>=75: badges.append("🔥 Campus Contributor")
-    if u["reputation"]>=150: badges.append("👑 Top Contributor")
+    u = current_user()
+    conn = db()
+    posts = conn.execute("SELECT * FROM posts WHERE user_id=? ORDER BY created_at DESC", (u["id"],)).fetchall()
+    badges = []
+    if len(posts) >= 1: badges.append("🌱 First Contribution")
+    if u["reputation"] >= 25: badges.append("⭐ Helpful Student")
+    if u["reputation"] >= 75: badges.append("🔥 Campus Contributor")
+    if u["reputation"] >= 150: badges.append("👑 Top Contributor")
     if any(p["solved_count"] for p in posts): badges.append("🛠 Problem Solver")
+
+    # Fetch referral info
+    ref_code = u["referral_code"] or f"CP-CAMP{u['id']:02d}"
+    referrals = conn.execute(
+        "SELECT name, department, year, created_at FROM users WHERE referred_by=? ORDER BY created_at DESC",
+        (u["id"],)
+    ).fetchall()
+    ref_count = len(referrals)
+    ref_karma = ref_count * 15
+    if ref_count >= 1: badges.append("🤝 Campus Ambassador")
+    if ref_count >= 5: badges.append("🌟 Master Referrer")
+
     conn.close()
-    badges_html=" ".join(f'<span class="pill">{b}</span>' for b in badges) or '<span class="muted">Earn your first badge by helping someone.</span>'
-    content=f"""<div class="card hero"><div class="row"><div class="avatar" style="width:60px;height:60px;font-size:24px">{u["name"][0].upper()}</div><div><h1>{esc(u["name"])}</h1><p class="muted">@{esc(u["username"])} · {esc(u["department"])} · {esc(u["year"])}</p></div></div>
-    <div class="row" style="margin-top:15px">{badges_html}</div></div>
-    <div class="grid"><main><div class="row">
-    <div class="card" style="flex:1"><div class="metric">{u["reputation"]}</div><div class="muted">Campus Reputation</div></div>
-    <div class="card" style="flex:1"><div class="metric">{u["karma_points"]}</div><div class="muted">Karma Points</div><a class="btn" href="{url_for('marketplace')}">Marketplace →</a></div>
+
+    badges_html = " ".join(f'<span class="pill">{b}</span>' for b in badges) or '<span class="muted">Earn your first badge by helping someone.</span>'
+
+    # Build invite URL based on current request host
+    invite_url = f"{request.host_url.rstrip('/')}/register?ref={ref_code}"
+    whatsapp_text = f"Join CampusPulse to trade gear, rate the mess, and rescue campus food! Register with my invite code {ref_code} to get +10 bonus Karma: {invite_url}"
+    whatsapp_url = f"https://api.whatsapp.com/send?text={urllib.parse.quote(whatsapp_text)}"
+
+    ref_list_html = "".join(
+        f'<div class="rank"><div><b>{esc(r["name"])}</b> <span class="muted small">({esc(r["department"])} · {esc(r["year"])})</span></div><span class="pill status small">+15 Karma</span></div>'
+        for r in referrals[:5]
+    )
+
+    content = f"""
+    <div class="card hero">
+      <div class="row space">
+        <div class="row">
+          <div class="avatar" style="width:60px;height:60px;font-size:24px">{u["name"][0].upper()}</div>
+          <div>
+            <h1>{esc(u["name"])}</h1>
+            <p class="muted">@{esc(u["username"])} · {esc(u["department"])} · {esc(u["year"])}</p>
+          </div>
+        </div>
+        <div>
+          <span class="pill" style="font-size:13px;padding:6px 12px;background:#ecfdf5;color:#047857;">🎁 Code: <b>{ref_code}</b></span>
+        </div>
+      </div>
+      <div class="row" style="margin-top:15px">{badges_html}</div>
     </div>
-    <h2>Your contributions</h2>{''.join(f'<div class="card"><b>{esc(p["title"])}</b><p class="muted">👍 {p["useful_count"]} · ✓ {p["solved_count"]} · {p["status"]}</p></div>' for p in posts) or '<div class="card empty">You have not posted yet.</div>'}</main>
-    <aside class="side"><div class="card"><h3>Reputation philosophy</h3><p class="muted">Helpful posts, accurate reports and solved problems build reputation. Spam and false reports reduce it.</p></div></aside></div>"""
+
+    <div class="grid">
+      <main>
+        <div class="row" style="gap:14px;">
+          <div class="card" style="flex:1"><div class="metric">{u["reputation"]}</div><div class="muted">Campus Reputation</div></div>
+          <div class="card" style="flex:1"><div class="metric">{u["karma_points"]}</div><div class="muted">Karma Points</div><a class="btn" style="margin-top:8px;display:inline-block;" href="{url_for('marketplace')}">Marketplace →</a></div>
+          <div class="card" style="flex:1"><div class="metric">{ref_count}</div><div class="muted">Friends Invited</div><span class="pill status small" style="margin-top:8px;">+{ref_karma} Karma</span></div>
+        </div>
+
+        <div class="card" style="background:linear-gradient(135deg, #ffffff 0%, #f5f7ff 100%);border:1px solid #c7d2fe;">
+          <div class="row space">
+            <div>
+              <h2 style="color:var(--accent2);display:flex;align-items:center;gap:6px;">🎁 Referral Karma Bonus</h2>
+              <p class="muted small">Invite friends to CampusPulse! You get <b>+15 Karma Points</b> & <b>+5 Reputation</b> when they join, and they get <b>+10 Welcome Bonus Karma</b>.</p>
+            </div>
+          </div>
+          
+          <div style="margin:14px 0;padding:12px 14px;background:#fff;border:1.5px dashed var(--accent);border-radius:12px;">
+            <div class="row space">
+              <div>
+                <span class="muted small">Your Personal Referral Code:</span>
+                <div style="font-size:20px;font-weight:800;letter-spacing:1px;color:var(--accent);margin-top:2px;">{ref_code}</div>
+              </div>
+              <div class="row" style="gap:8px;">
+                <button class="btn primary" onclick="copyInviteLink('{invite_url}')" id="copyBtn">📋 Copy Link</button>
+                <a class="btn" style="background:#25d366;color:#fff;" href="{whatsapp_url}" target="_blank">📲 Share</a>
+              </div>
+            </div>
+            <div class="muted small" style="margin-top:8px;word-break:break-all;" id="inviteUrlText">{invite_url}</div>
+          </div>
+
+          {f'<div style="margin-top:14px;"><h3>👥 Friends You Referred ({ref_count})</h3>{ref_list_html}</div>' if referrals else '<p class="muted small">Share your invite link with hostel mates and project teams to start earning karma bonuses!</p>'}
+        </div>
+
+        <h2>Your contributions</h2>
+        {''.join(f'<div class="card"><b>{esc(p["title"])}</b><p class="muted">👍 {p["useful_count"]} · ✓ {p["solved_count"]} · {p["status"]}</p></div>' for p in posts) or '<div class="card empty">You have not posted yet.</div>'}
+      </main>
+
+      <aside class="side">
+        <div class="card">
+          <h3>⚡ How Karma Works</h3>
+          <p class="muted small"><b>Starting Balance:</b> 20 Karma (30 with referral)</p>
+          <p class="muted small"><b>Refer a Friend:</b> +15 Karma</p>
+          <p class="muted small"><b>List Hostel Gear:</b> Earn buyer\'s karma</p>
+          <p class="muted small"><b>Rescue Surplus Food:</b> +1 Karma & Rep</p>
+        </div>
+        <div class="card">
+          <h3>Reputation philosophy</h3>
+          <p class="muted small">Helpful posts, accurate reports and solved problems build reputation. Spam and false reports reduce it.</p>
+        </div>
+      </aside>
+    </div>
+
+    <script>
+    function copyInviteLink(url) {{
+      navigator.clipboard.writeText(url).then(function() {{
+        const btn = document.getElementById('copyBtn');
+        const orig = btn.innerText;
+        btn.innerText = '✓ Copied!';
+        btn.style.background = '#059669';
+        setTimeout(() => {{ btn.innerText = orig; btn.style.background = ''; }}, 2000);
+      }}).catch(function() {{
+        prompt('Copy your referral invite link:', url);
+      }});
+    }}
+    </script>
+    """
     return render_template_string(PAGE, content=content)
 
 @app.route("/admin")
@@ -1317,6 +1521,9 @@ def get_bot_response(query):
 
         elif any(w in q for w in ["location", "map", "library", "hostel", "block", "gate", "gym", "where"]):
             return "📍 **Campus Spots**: Common areas include Academic Block, Library (Quiet Zone), Main Mess, Hostel A & B, Sports Ground, and Gym. Visit /campus to filter live posts by location!"
+
+        elif any(w in q for w in ["referral", "invite", "bonus", "earn karma", "more karma", "refer"]):
+            return "🎁 **Referral Karma Bonus**:\nShare your personal invite link from **/profile**. When a friend signs up:\n• You earn **+15 Karma Points** & **+5 Reputation**\n• Your friend gets **+10 Welcome Bonus Karma** (30 Karma starting balance)!"
 
         elif any(w in q for w in ["support", "contact", "helpdesk", "ticket", "admin email", "complaint"]):
             return "💬 **Campus Support Desk**:\nNeed assistance or want to report an issue? Visit the **/support** page to submit a ticket directly to the campus support & moderation team."
