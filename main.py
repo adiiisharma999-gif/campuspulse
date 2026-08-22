@@ -125,11 +125,16 @@ CREATE TABLE IF NOT EXISTS reports (
     FOREIGN KEY(user_id) REFERENCES users(id)
 );
 
-CREATE TABLE IF NOT EXISTS notifications (
+CREATE TABLE IF NOT EXISTS support_tickets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    text TEXT NOT NULL,
-    read INTEGER DEFAULT 0,
+    user_id INTEGER,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'General',
+    subject TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Open',
+    admin_notes TEXT,
     created_at INTEGER NOT NULL,
     FOREIGN KEY(user_id) REFERENCES users(id)
 );
@@ -141,42 +146,431 @@ PAGE = """
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CampusPulse</title>
+<title>CampusPulse — Live Campus Life & Community</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f5f7fb;--card:#fff;--text:#111827;--muted:#6b7280;--line:#e5e7eb;--accent:#6d5dfc;--accent2:#4f46e5;--danger:#dc2626;--ok:#059669}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI",sans-serif}
-a{color:inherit;text-decoration:none}.top{position:sticky;top:0;z-index:10;background:rgba(255,255,255,.9);backdrop-filter:blur(16px);border-bottom:1px solid var(--line)}
-.nav{max-width:1000px;margin:auto;padding:13px 18px;display:flex;align-items:center;justify-content:space-between}.brand{font-size:21px;font-weight:800}.brand span{color:var(--accent)}
-.navlinks{display:flex;gap:12px;align-items:center}.navlinks a,.btn{border:0;background:transparent;padding:9px 11px;border-radius:10px;cursor:pointer;font-size:14px}
-.navlinks a:hover,.btn:hover{background:#eef0ff}.container{max-width:1000px;margin:22px auto;padding:0 16px}
-.grid{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:18px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-bottom:14px}
-.hero{padding:22px;background:linear-gradient(135deg,#fff,#f0efff)}h1,h2,h3{margin:0 0 8px}.muted{color:var(--muted);font-size:14px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.space{justify-content:space-between}
-input,textarea,select{width:100%;border:1px solid var(--line);border-radius:11px;padding:11px 12px;font:inherit;background:#fff;margin-top:6px;margin-bottom:12px}
-textarea{min-height:100px;resize:vertical}label{font-size:13px;font-weight:600}.primary{background:var(--accent);color:#fff!important}.primary:hover{background:var(--accent2)!important}.danger{color:var(--danger)}.success{color:var(--ok)}
-.pill{display:inline-block;background:#eef0ff;color:#4338ca;border-radius:999px;padding:5px 9px;font-size:12px;font-weight:700}
-.urgent{background:#fff1f2;color:#be123c}.status{background:#ecfdf5;color:#047857}.postimg{width:100%;max-height:420px;object-fit:cover;border-radius:14px;margin:10px 0}
-.actions{display:flex;gap:6px;border-top:1px solid var(--line);margin-top:12px;padding-top:10px;flex-wrap:wrap}
-.flash{padding:11px 13px;border-radius:12px;background:#eef0ff;margin-bottom:12px}.small{font-size:12px}.metric{font-size:28px;font-weight:800}.rank{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--line)}
-.comment{padding:9px 0;border-bottom:1px solid var(--line)}.avatar{width:36px;height:36px;border-radius:50%;background:#e9e7ff;display:grid;place-items:center;font-weight:800;color:#5146d8}
-.empty{text-align:center;padding:35px;color:var(--muted)}.bottom{display:none}
-@media(max-width:760px){.grid{grid-template-columns:1fr}.side{display:none}.navlinks a:nth-child(n+3){display:none}.bottom{display:flex;position:fixed;bottom:0;left:0;right:0;background:#fff;border-top:1px solid var(--line);z-index:20;justify-content:space-around;padding:8px}.bottom a{font-size:12px;text-align:center}.container{padding-bottom:65px}}
+:root{
+  --bg:#f8fafc;
+  --card:#ffffff;
+  --text:#0f172a;
+  --muted:#64748b;
+  --line:#e2e8f0;
+  --accent:#6366f1;
+  --accent2:#4f46e5;
+  --accent-light:#eef2ff;
+  --danger:#ef4444;
+  --danger-light:#fef2f2;
+  --ok:#10b981;
+  --ok-light:#ecfdf5;
+  --radius:16px;
+  --radius-sm:10px;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--text);
+  font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,sans-serif;
+  -webkit-font-smoothing:antialiased;
+  overflow-x:hidden;
+}
+a{color:inherit;text-decoration:none}
+
+/* Top Sticky Header */
+.top{
+  position:sticky;
+  top:0;
+  z-index:50;
+  background:rgba(255,255,255,0.92);
+  backdrop-filter:blur(20px);
+  -webkit-backdrop-filter:blur(20px);
+  border-bottom:1px solid var(--line);
+}
+.nav-wrapper{
+  max-width:1160px;
+  margin:0 auto;
+  padding:10px 16px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+
+/* Brand Logo */
+.brand{
+  display:inline-flex;
+  align-items:center;
+  gap:9px;
+  text-decoration:none;
+  font-size:18px;
+  font-weight:800;
+  color:#0f172a;
+  letter-spacing:-0.4px;
+  flex-shrink:0;
+}
+.brand-badge{
+  width:34px;
+  height:34px;
+  background:linear-gradient(135deg,#6366f1 0%,#4f46e5 100%);
+  border-radius:10px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:#ffffff;
+  box-shadow:0 3px 10px rgba(99,102,241,0.32);
+  transition:transform 0.2s ease;
+}
+.brand:hover .brand-badge{transform:scale(1.05)}
+.pulse-text{color:var(--accent)}
+
+/* Nav Menu (Laptops / Desktops) */
+.nav-menu{
+  display:flex;
+  align-items:center;
+  gap:2px;
+  flex-wrap:nowrap;
+}
+.nav-item{
+  padding:7px 9px;
+  border-radius:8px;
+  font-size:13px;
+  font-weight:600;
+  color:#475569;
+  text-decoration:none;
+  transition:all 0.15s ease;
+  white-space:nowrap;
+}
+.nav-item:hover{
+  background:#f1f5f9;
+  color:#0f172a;
+}
+
+/* Nav Actions */
+.nav-actions{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-shrink:0;
+}
+.btn-create-post{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  background:linear-gradient(135deg,#6366f1 0%,#4f46e5 100%) !important;
+  color:#ffffff !important;
+  font-weight:600 !important;
+  font-size:13.5px;
+  padding:8px 14px !important;
+  border-radius:10px !important;
+  border:none;
+  box-shadow:0 2px 10px rgba(99,102,241,0.35);
+  text-decoration:none !important;
+  cursor:pointer;
+  transition:all 0.2s cubic-bezier(0.16,1,0.3,1);
+  white-space:nowrap;
+}
+.btn-create-post:hover{
+  background:linear-gradient(135deg,#4f46e5 0%,#4338ca 100%) !important;
+  color:#ffffff !important;
+  transform:translateY(-1px);
+  box-shadow:0 4px 14px rgba(99,102,241,0.45);
+}
+.btn-auth{
+  padding:7px 12px;
+  border-radius:8px;
+  font-size:13px;
+  font-weight:600;
+  color:#334155;
+  background:#f1f5f9;
+  text-decoration:none;
+  transition:all 0.15s ease;
+  white-space:nowrap;
+}
+.btn-auth:hover{
+  background:#e2e8f0;
+  color:#0f172a;
+}
+.btn-auth-subtle{
+  padding:7px 8px;
+  font-size:13px;
+  color:#64748b;
+  text-decoration:none;
+  white-space:nowrap;
+}
+.btn-auth-subtle:hover{color:var(--danger)}
+
+/* Buttons */
+.btn{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  border:0;
+  background:#f1f5f9;
+  color:#334155;
+  padding:9px 15px;
+  border-radius:10px;
+  cursor:pointer;
+  font-size:14px;
+  font-weight:600;
+  font-family:inherit;
+  text-decoration:none;
+  transition:all 0.15s ease;
+  touch-action:manipulation;
+}
+.btn:hover{background:#e2e8f0;color:#0f172a}
+.primary, .btn.primary, button.primary, a.btn.primary{
+  background:linear-gradient(135deg,#6366f1 0%,#4f46e5 100%) !important;
+  color:#ffffff !important;
+  font-weight:600;
+  border:none;
+  box-shadow:0 2px 8px rgba(99,102,241,0.28);
+}
+.primary:hover, .btn.primary:hover, button.primary:hover, a.btn.primary:hover{
+  background:linear-gradient(135deg,#4f46e5 0%,#4338ca 100%) !important;
+  color:#ffffff !important;
+  transform:translateY(-1px);
+  box-shadow:0 4px 12px rgba(99,102,241,0.38);
+}
+.danger{color:var(--danger)!important}
+.btn.danger{background:#fee2e2;color:#b91c1c!important}
+.btn.danger:hover{background:#fecaca}
+.success{color:var(--ok)!important}
+
+/* Containers & Layout Grid */
+.container{
+  max-width:1100px;
+  margin:20px auto;
+  padding:0 16px;
+}
+.grid{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 310px;
+  gap:20px;
+  align-items:start;
+}
+.card{
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  padding:18px;
+  margin-bottom:16px;
+  box-shadow:0 1px 3px rgba(0,0,0,0.03),0 1px 2px rgba(0,0,0,0.02);
+  word-break:break-word;
+}
+.hero{
+  padding:22px 20px;
+  background:linear-gradient(135deg,#ffffff 0%,#f5f7ff 100%);
+  border:1px solid #e0e7ff;
+}
+h1,h2,h3{margin:0 0 8px;font-weight:700;letter-spacing:-0.3px}
+h1{font-size:clamp(20px, 4vw, 25px)}
+h2{font-size:clamp(17px, 3vw, 20px)}
+h3{font-size:16px}
+.muted{color:var(--muted);font-size:14px;line-height:1.45}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.space{justify-content:space-between}
+
+/* Forms & Inputs (Optimized for Mobile/Touch) */
+input,textarea,select{
+  width:100%;
+  border:1.5px solid var(--line);
+  border-radius:10px;
+  padding:11px 13px;
+  font:inherit;
+  font-size:15px;
+  background:#fff;
+  color:var(--text);
+  margin-top:6px;
+  margin-bottom:14px;
+  transition:all 0.15s ease;
+  -webkit-appearance:none;
+}
+@media(max-width:768px){
+  input,textarea,select{font-size:16px} /* Prevents iOS Safari auto-zoom */
+}
+input:focus,textarea:focus,select:focus{
+  outline:none;
+  border-color:var(--accent);
+  box-shadow:0 0 0 3px rgba(99,102,241,0.15);
+}
+textarea{min-height:105px;resize:vertical}
+label{font-size:13.5px;font-weight:600;color:#334155}
+
+/* Pills & Tags */
+.pill{
+  display:inline-flex;
+  align-items:center;
+  background:var(--accent-light);
+  color:#4338ca;
+  border-radius:999px;
+  padding:4px 10px;
+  font-size:12px;
+  font-weight:700;
+}
+.urgent{background:#fff1f2;color:#be123c}
+.status{background:#ecfdf5;color:#047857}
+.badge-open{background:#fef3c7;color:#92400e}
+.badge-progress{background:#dbeafe;color:#1e40af}
+.badge-resolved{background:#d1fae5;color:#065f46}
+
+.postimg{width:100%;max-height:420px;object-fit:cover;border-radius:14px;margin:10px 0}
+.actions{display:flex;gap:8px;border-top:1px solid var(--line);margin-top:14px;padding-top:12px;flex-wrap:wrap}
+.flash{padding:12px 16px;border-radius:12px;background:var(--accent-light);color:#3730a3;font-weight:500;margin-bottom:16px;border:1px solid #c7d2fe}
+.small{font-size:12.5px}
+.metric{font-size:28px;font-weight:800;letter-spacing:-0.5px}
+.metric-card{flex:1;min-width:110px}
+.rank{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}
+.rank:last-child{border-bottom:none}
+.comment{padding:10px 0;border-bottom:1px solid var(--line)}
+.avatar{width:38px;height:38px;border-radius:50%;background:var(--accent-light);display:grid;place-items:center;font-weight:800;color:#4338ca;flex-shrink:0}
+.empty{text-align:center;padding:32px 16px;color:var(--muted)}
+
+/* Chatbot Styles */
+.chat-container{display:flex;flex-direction:column;height:520px;max-height:75vh;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
+.chat-messages{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.chat-bubble{max-width:85%;padding:11px 14px;border-radius:16px;line-height:1.45;font-size:14px}
+.chat-bot{align-self:flex-start;background:#f0efff;color:#1e1b4b;border-bottom-left-radius:4px}
+.chat-user{align-self:flex-end;background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.chat-form{display:flex;gap:8px;padding:12px 14px;border-top:1px solid var(--line);background:#fff}
+.chat-form input{margin:0;flex:1}
+.chat-chips{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;padding:0 14px 10px;-webkit-overflow-scrolling:touch}
+.chat-chips::-webkit-scrollbar{display:none}
+.chat-chip{font-size:12px;background:#eef0ff;color:#4338ca;padding:6px 12px;border-radius:999px;border:1px solid #c7d2fe;cursor:pointer;white-space:nowrap;flex-shrink:0}
+.chat-chip:hover{background:#e0e7ff}
+
+/* FAQ Accordion */
+.faq-item{border-bottom:1px solid var(--line);padding:12px 0}
+.faq-item:last-child{border-bottom:none}
+.faq-q{font-weight:600;display:flex;justify-content:space-between;align-items:center;cursor:pointer}
+.faq-a{margin-top:6px;font-size:13.5px;color:var(--muted);line-height:1.5}
+
+/* Responsive Media Queries (Laptops, Tablets & Phones) */
+.bottom{display:none}
+
+/* Medium Laptops & Tablets (900px - 1080px) */
+@media(max-width:1080px){
+  .nav-item{font-size:12.5px;padding:6px 7px}
+  .grid{grid-template-columns:minmax(0,1fr) 280px;gap:16px}
+}
+
+/* Tablets (768px - 900px) */
+@media(max-width:900px){
+  .nav-menu{gap:1px}
+  .nav-item{font-size:12px;padding:5px 6px}
+  .nav-item span.emoji{display:none}
+  .grid{grid-template-columns:1fr;gap:16px}
+}
+
+/* Mobile Phones (<768px) */
+@media(max-width:768px){
+  .nav-menu{display:none}
+  .nav-wrapper{padding:8px 12px}
+  .brand{font-size:17px}
+  .brand-badge{width:30px;height:30px}
+  .btn-create-post{padding:6px 12px!important;font-size:12.5px}
+  .grid{grid-template-columns:1fr;gap:14px}
+  .container{margin:12px auto;padding:0 12px;padding-bottom:80px}
+  .card{padding:14px;border-radius:14px;margin-bottom:12px}
+  .hero{padding:16px 14px}
+  
+  /* Stack row elements cleanly */
+  .row.space{flex-direction:column;align-items:flex-start;gap:10px}
+  .row.space > div, .row.space > a, .row.space > span{width:auto}
+  
+  /* Mobile Sticky Bottom Tab Bar */
+  .bottom{
+    display:flex;
+    position:fixed;
+    bottom:0;
+    left:0;
+    right:0;
+    background:rgba(255,255,255,0.96);
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+    border-top:1px solid var(--line);
+    z-index:60;
+    justify-content:space-around;
+    align-items:center;
+    padding:6px 2px calc(6px + env(safe-area-inset-bottom, 0px));
+    box-shadow:0 -2px 12px rgba(0,0,0,0.06);
+  }
+  .bottom a{
+    font-size:11px;
+    font-weight:600;
+    text-align:center;
+    color:#64748b;
+    padding:4px 6px;
+    border-radius:8px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:2px;
+    flex:1;
+    min-width:0;
+  }
+  .bottom a:active{
+    background:#eef2ff;
+    color:var(--accent);
+  }
+  .bottom a .tab-icon{
+    font-size:17px;
+    line-height:1;
+  }
+}
 </style>
 </head>
 <body>
-<header class="top"><nav class="nav">
-<a class="brand" href="{{url_for('home')}}">Campus<span>Pulse</span></a>
-<div class="navlinks">
-<a href="{{url_for('home')}}">Home</a><a href="{{url_for('campus')}}">📍 Campus</a>
-<a href="{{url_for('messmeter')}}">🍽 Mess meter</a><a href="{{url_for('marketplace')}}">🔁 Marketplace</a><a href="{{url_for('rescue')}}">♻️ Rescue</a>
-<a href="{{url_for('new_post')}}" class="primary">＋ Post</a>
-{% if session.get('user_id') %}<a href="{{url_for('profile')}}">Profile</a><a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a>{% endif %}
-</div>
-</nav></header>
+<header class="top">
+  <div class="nav-wrapper">
+    <a class="brand" href="{{url_for('home')}}">
+      <div class="brand-badge">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+        </svg>
+      </div>
+      <span>Campus<span class="pulse-text">Pulse</span></span>
+    </a>
+
+    <nav class="nav-menu">
+      <a class="nav-item" href="{{url_for('home')}}">Home</a>
+      <a class="nav-item" href="{{url_for('campus')}}">📍 Campus</a>
+      <a class="nav-item" href="{{url_for('messmeter')}}">🍽 Mess</a>
+      <a class="nav-item" href="{{url_for('marketplace')}}">🔁 Market</a>
+      <a class="nav-item" href="{{url_for('rescue')}}">♻️ Rescue</a>
+      <a class="nav-item" href="{{url_for('rankings')}}">🏆 Ranks</a>
+      <a class="nav-item" href="{{url_for('chatbot')}}">🤖 Assistant</a>
+      <a class="nav-item" href="{{url_for('support')}}">💬 Support</a>
+    </nav>
+
+    <div class="nav-actions">
+      <a href="{{url_for('new_post')}}" class="btn-create-post">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        <span>Post</span>
+      </a>
+      {% if session.get('user_id') %}
+        <a class="btn-auth" href="{{url_for('profile')}}">Profile</a>
+        <a class="btn-auth-subtle" href="{{url_for('logout')}}">Logout</a>
+      {% else %}
+        <a class="btn-auth" href="{{url_for('login')}}">Login</a>
+      {% endif %}
+    </div>
+  </div>
+</header>
 <div class="container">
 {% with messages=get_flashed_messages() %}{% for m in messages %}<div class="flash">{{m}}</div>{% endfor %}{% endwith %}
 {{content|safe}}
 </div>
-<div class="bottom"><a href="{{url_for('home')}}">🏠<br>Home</a><a href="{{url_for('campus')}}">📍<br>Campus</a><a href="{{url_for('new_post')}}">➕<br>Post</a><a href="{{url_for('alerts')}}">🔔<br>Alerts</a><a href="{{url_for('profile')}}">👤<br>Profile</a></div>
+<div class="bottom">
+  <a href="{{url_for('home')}}"><span class="tab-icon">🏠</span><span>Home</span></a>
+  <a href="{{url_for('campus')}}"><span class="tab-icon">📍</span><span>Campus</span></a>
+  <a href="{{url_for('new_post')}}"><span class="tab-icon">➕</span><span>Post</span></a>
+  <a href="{{url_for('rankings')}}"><span class="tab-icon">🏆</span><span>Ranks</span></a>
+  <a href="{{url_for('chatbot')}}"><span class="tab-icon">🤖</span><span>Bot</span></a>
+  <a href="{{url_for('support')}}"><span class="tab-icon">💬</span><span>Support</span></a>
+</div>
 </body></html>
 """
 
@@ -748,12 +1142,14 @@ def admin():
     stats=conn.execute("SELECT COUNT(*) posts FROM posts").fetchone()["posts"]
     users=conn.execute("SELECT COUNT(*) n FROM users").fetchone()["n"]
     unresolved=conn.execute("SELECT COUNT(*) n FROM posts WHERE status!='Resolved'").fetchone()["n"]
+    open_tickets=conn.execute("SELECT COUNT(*) n FROM support_tickets WHERE status!='Resolved'").fetchone()["n"]
     conn.close()
     rep_html="".join(f'<div class="card"><b>{esc(r["title"])}</b><p class="muted">Reported by {esc(r["name"])} · {esc(r["reason"])}</p><a class="btn danger" href="/admin/delete/{r["post_id"]}">Remove post</a></div>' for r in reports)
-    content=f"""<h1>Admin Dashboard</h1><div class="row">
+    content=f"""<div class="row space"><h1>Admin Dashboard</h1><a class="btn primary" href="{url_for('admin_support')}">💬 Support Tickets ({open_tickets})</a></div><div class="row">
     <div class="metric-card card"><div class="metric">{users}</div><div class="muted">Students</div></div>
     <div class="metric-card card"><div class="metric">{stats}</div><div class="muted">Posts</div></div>
-    <div class="metric-card card"><div class="metric">{unresolved}</div><div class="muted">Unresolved</div></div></div>
+    <div class="metric-card card"><div class="metric">{unresolved}</div><div class="muted">Unresolved</div></div>
+    <div class="metric-card card"><div class="metric">{open_tickets}</div><div class="muted">Support Requests</div></div></div>
     <h2>Moderation queue</h2>{rep_html or '<div class="card empty">No reports.</div>'}"""
     return render_template_string(PAGE, content=content)
 
@@ -763,10 +1159,494 @@ def admin_delete(post_id):
     conn=db(); conn.execute("DELETE FROM posts WHERE id=?",(post_id,)); conn.commit(); conn.close()
     flash("Post removed."); return redirect(url_for("admin"))
 
-@app.route("/api/feed")
-def api_feed():
-    conn=db(); rows=conn.execute("SELECT id,title,description,category,location,status,useful_count,created_at FROM posts ORDER BY created_at DESC LIMIT 50").fetchall(); conn.close()
-    return jsonify([dict(r) for r in rows])
+@app.route("/rankings")
+def rankings():
+    conn = db()
+    rep_users = conn.execute(
+        "SELECT id, name, department, year, reputation, karma_points FROM users ORDER BY reputation DESC, id ASC LIMIT 25"
+    ).fetchall()
+    karma_users = conn.execute(
+        "SELECT id, name, department, year, karma_points, reputation FROM users ORDER BY karma_points DESC, id ASC LIMIT 25"
+    ).fetchall()
+    dept_ranks = conn.execute(
+        """SELECT department, COUNT(*) as students, SUM(reputation) as total_rep, AVG(reputation) as avg_rep
+           FROM users WHERE department IS NOT NULL AND department != ''
+           GROUP BY department ORDER BY total_rep DESC"""
+    ).fetchall()
+    conn.close()
+
+    medals = {0: "🥇", 1: "🥈", 2: "🥉"}
+
+    def render_table(users, metric_key, metric_label):
+        if not users:
+            return '<div class="card empty">No ranking data available yet.</div>'
+        rows = []
+        for i, u in enumerate(users):
+            badge = medals.get(i, f"#{i+1}")
+            dept = f"{esc(u['department'])} · Year {esc(u['year'])}" if u['department'] else "Campus Member"
+            rows.append(f"""
+            <div class="rank" style="padding:12px 6px;">
+              <div class="row" style="gap:12px;">
+                <span style="font-size:18px;min-width:32px;text-align:center;font-weight:700;">{badge}</span>
+                <div>
+                  <div style="font-weight:600;">{esc(u['name'])}</div>
+                  <div class="muted small">{dept}</div>
+                </div>
+              </div>
+              <div style="text-align:right;">
+                <b style="font-size:16px;color:var(--accent);">{u[metric_key]}</b>
+                <div class="muted small">{metric_label}</div>
+              </div>
+            </div>
+            """)
+        return "".join(rows)
+
+    rep_html = render_table(rep_users, "reputation", "Reputation")
+    karma_html = render_table(karma_users, "karma_points", "Karma")
+
+    dept_rows = "".join(
+        f"""<div class="rank">
+              <div><b>{esc(d['department'])}</b><div class="muted small">{d['students']} student(s)</div></div>
+              <div style="text-align:right;"><b>{d['total_rep'] or 0} pts</b><div class="muted small">avg {round(d['avg_rep'] or 0, 1)}</div></div>
+            </div>"""
+        for d in dept_ranks
+    )
+
+    u = current_user()
+    user_status_card = ""
+    if u:
+        user_status_card = f"""
+        <div class="card" style="background:#eef0ff;border-color:#c7d2fe;">
+          <h3>👤 Your Standing</h3>
+          <div class="row space" style="margin-top:10px;">
+            <div><div class="muted small">Reputation</div><div class="metric" style="color:var(--accent);">{u['reputation']}</div></div>
+            <div><div class="muted small">Karma Points</div><div class="metric" style="color:#059669;">{u['karma_points']}</div></div>
+          </div>
+          <p class="muted small" style="margin-top:8px;">Earn reputation by solving campus issues. Earn karma by sharing and recycling items.</p>
+        </div>
+        """
+
+    content = f"""
+    <div class="card hero">
+      <div class="row space">
+        <div>
+          <h1>🏆 Campus Leaderboard & Rankings</h1>
+          <p class="muted">Recognizing students making campus life better through problem solving and resource sharing.</p>
+        </div>
+        <a class="btn primary" href="{url_for('new_post')}">＋ Contribute</a>
+      </div>
+    </div>
+
+    <div class="grid">
+      <main>
+        <div class="card">
+          <div class="row space" style="margin-bottom:12px;">
+            <h2>🌟 Top Problem Solvers</h2>
+            <span class="pill">By Reputation</span>
+          </div>
+          {rep_html}
+        </div>
+
+        <div class="card" style="margin-top:18px;">
+          <div class="row space" style="margin-bottom:12px;">
+            <h2>♻️ Karma Heroes</h2>
+            <span class="pill">By Karma Points</span>
+          </div>
+          {karma_html}
+        </div>
+      </main>
+
+      <aside class="side">
+        {user_status_card}
+
+        <div class="card">
+          <h3>🏛 Department Standings</h3>
+          {dept_rows or '<div class="muted small">No department data.</div>'}
+        </div>
+
+        <div class="card">
+          <h3>🎖 How Points Work</h3>
+          <p class="small muted"><b>Reputation:</b> Earned when your reported issue gets solved or upvoted as useful by peers.</p>
+          <p class="small muted"><b>Karma:</b> Earned by listing items on the marketplace and handing off food surplus.</p>
+        </div>
+      </aside>
+    </div>
+    """
+    return render_template_string(PAGE, content=content)
+
+def get_bot_response(query):
+    q = (query or "").strip().lower()
+    if not q:
+        return "Hey there! I am your CampusPulse Assistant. Ask me anything about campus alerts, mess status, food surplus, marketplace, or campus locations!"
+
+    conn = db()
+    try:
+        if any(w in q for w in ["alert", "urgent", "emergency", "warning", "issue", "problem"]):
+            alerts = conn.execute("SELECT title, location, category FROM posts WHERE urgency='Urgent' AND status!='Resolved' ORDER BY created_at DESC LIMIT 3").fetchall()
+            if alerts:
+                items = " • ".join(f"[{a['category']}] {a['title']} at {a['location']}" for a in alerts)
+                return f"🚨 Current active campus alerts ({len(alerts)}):\n{items}\nCheck the Campus tab for details or to mark issues as solved."
+            return "✅ Good news! There are no unresolved urgent emergency alerts on campus right now."
+
+        elif any(w in q for w in ["rescue", "surplus", "leftover", "free food", "waste"]):
+            food = conn.execute("SELECT dish_name, quantity, location, pickup_end FROM rescue_food WHERE claimed_by IS NULL ORDER BY created_at DESC LIMIT 3").fetchall()
+            if food:
+                items = "\n".join(f"• 🍲 **{f['dish_name']}** ({f['quantity']}) at {f['location']} - pickup available!" for f in food)
+                return f"♻️ **Active Surplus Food Available**:\n{items}\nVisit the /rescue tab to claim or post surplus food!"
+            return "♻️ No active surplus food listings right now. Visit /rescue to check or post fresh surplus food from events/hostels."
+
+        elif any(w in q for w in ["mess", "food", "lunch", "dinner", "breakfast", "menu", "meal"]):
+            mess_posts = conn.execute("SELECT title, description, created_at FROM posts WHERE category='Mess/Food' ORDER BY created_at DESC LIMIT 2").fetchall()
+            resp = "🍽 **Mess Meter**: Check /messmeter for today's food ratings and feedback.\n"
+            if mess_posts:
+                resp += "Recent mess updates:\n" + "\n".join(f"• {p['title']}: {p['description'][:80]}" for p in mess_posts)
+            return resp
+
+        elif any(w in q for w in ["market", "buy", "sell", "swap", "karma", "trade", "item"]):
+            items = conn.execute("SELECT title, listing_type, karma_price FROM marketplace_items WHERE status='available' ORDER BY created_at DESC LIMIT 3").fetchall()
+            txt = "🔁 **Karma Marketplace**: Swap, giveaway, or trade items without cash.\n"
+            if items:
+                txt += "Recent items:\n" + "\n".join(f"• {i['title']} ({i['listing_type'].capitalize()} · {i['karma_price']} karma)" for i in items)
+            txt += "\nTip: Every student starts with 20 karma points! Post items to earn more karma."
+            return txt
+
+        elif any(w in q for w in ["rank", "leaderboard", "top", "reputation", "points", "winner"]):
+            top = conn.execute("SELECT name, reputation, department FROM users ORDER BY reputation DESC LIMIT 3").fetchall()
+            leaders = ", ".join(f"#{idx+1} {u['name']} ({u['reputation']} pts)" for idx, u in enumerate(top))
+            return f"🏆 **Campus Leaders**: {leaders or 'No ranks yet'}.\nEarn reputation by reporting verified issues and marking solutions. View full rankings at /rankings."
+
+        elif any(w in q for w in ["location", "map", "library", "hostel", "block", "gate", "gym", "where"]):
+            return "📍 **Campus Spots**: Common areas include Academic Block, Library (Quiet Zone), Main Mess, Hostel A & B, Sports Ground, and Gym. Visit /campus to filter live posts by location!"
+
+        elif any(w in q for w in ["support", "contact", "helpdesk", "ticket", "admin email", "complaint"]):
+            return "💬 **Campus Support Desk**:\nNeed assistance or want to report an issue? Visit the **/support** page to submit a ticket directly to the campus support & moderation team."
+
+        elif any(w in q for w in ["help", "how", "what is", "about", "guide"]):
+            return "💡 **CampusPulse Quick Guide**:\n1. 📢 **Home/Campus**: Post & view campus issues, filter by category.\n2. 🍽 **Mess Meter**: Rate & track mess food quality.\n3. 🔁 **Marketplace**: Trade hostel gear for karma points.\n4. ♻️ **Rescue**: Save food surplus before it expires.\n5. 🏆 **Rankings**: Compete for top campus contributor.\n6. 💬 **Support**: Submit helpdesk & facility tickets.\n7. 🤖 **Chatbot**: Instant campus answers!"
+
+        else:
+            matched = conn.execute("SELECT title, location, category FROM posts WHERE title LIKE ? OR description LIKE ? ORDER BY created_at DESC LIMIT 2", (f"%{q[:30]}%", f"%{q[:30]}%")).fetchall()
+            if matched:
+                results = "\n".join(f"• [{m['category']}] {m['title']} ({m['location']})" for m in matched)
+                return f"🔍 Found related campus posts:\n{results}\nAsk me about 'alerts', 'mess', 'rescue food', 'marketplace', or 'rankings'!"
+            return "👋 I'm here to help with campus life! Try asking:\n• 'Any urgent alerts right now?'\n• 'What is today's mess status?'\n• 'Is there any food surplus to rescue?'\n• 'What items are in the marketplace?'\n• 'Who is top on the leaderboard?'"
+    finally:
+        conn.close()
+
+@app.route("/chatbot", methods=["GET", "POST"])
+def chatbot():
+    reply = None
+    query_text = ""
+    if request.method == "POST":
+        query_text = request.form.get("message", "").strip()
+        reply = get_bot_response(query_text)
+
+    content = f"""
+    <div class="card hero">
+      <div class="row space">
+        <div>
+          <h1>🤖 CampusPulse Assistant</h1>
+          <p class="muted">Instant answers for alerts, mess updates, marketplace trades, food rescue & campus info.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <main>
+        <div class="chat-container">
+          <div class="chat-messages" id="chatMessages">
+            <div class="chat-bubble chat-bot">
+              👋 <b>Hi there!</b> I'm your campus assistant. How can I help you today?
+            </div>
+            {"<div class='chat-bubble chat-user'>" + esc(query_text) + "</div><div class='chat-bubble chat-bot'>" + esc(reply).replace(chr(10), "<br>") + "</div>" if reply else ""}
+          </div>
+
+          <div class="chat-chips">
+            <button type="button" class="chat-chip" onclick="askChip('Any urgent alerts right now?')">🚨 Active Alerts</button>
+            <button type="button" class="chat-chip" onclick="askChip('What is the mess update?')">🍽 Mess Meter</button>
+            <button type="button" class="chat-chip" onclick="askChip('Any surplus food available?')">♻️ Food Rescue</button>
+            <button type="button" class="chat-chip" onclick="askChip('What items are in the marketplace?')">🔁 Marketplace Items</button>
+            <button type="button" class="chat-chip" onclick="askChip('Who is top on the leaderboard?')">🏆 Top Rankings</button>
+          </div>
+
+          <form class="chat-form" id="chatForm" method="post" action="{url_for('chatbot')}">
+            <input type="text" id="chatInput" name="message" placeholder="Ask anything about campus life..." required autocomplete="off" />
+            <button type="submit" class="btn primary">Send</button>
+          </form>
+        </div>
+      </main>
+
+      <aside class="side">
+        <div class="card">
+          <h3>⚡ Live Assistant</h3>
+          <p class="muted">Live synced with the campus database. Real-time updates on facilities, safety alerts, and community posts.</p>
+        </div>
+        <div class="card">
+          <h3>📌 Quick Links</h3>
+          <div class="rank"><span>🍽 Mess & Meals</span><a class="small pill" href="{url_for('messmeter')}">View</a></div>
+          <div class="rank"><span>♻️ Surplus Rescue</span><a class="small pill" href="{url_for('rescue')}">View</a></div>
+          <div class="rank"><span>🔁 Karma Trades</span><a class="small pill" href="{url_for('marketplace')}">View</a></div>
+          <div class="rank"><span>🏆 Leaderboard</span><a class="small pill" href="{url_for('rankings')}">View</a></div>
+        </div>
+      </aside>
+    </div>
+
+    <script>
+      const chatForm = document.getElementById('chatForm');
+      const chatInput = document.getElementById('chatInput');
+      const chatMessages = document.getElementById('chatMessages');
+
+      function scrollToBottom() {{
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      }}
+      scrollToBottom();
+
+      function askChip(text) {{
+        chatInput.value = text;
+        submitAsync(text);
+      }}
+
+      async function submitAsync(text) {{
+        const userMsg = document.createElement('div');
+        userMsg.className = 'chat-bubble chat-user';
+        userMsg.textContent = text;
+        chatMessages.appendChild(userMsg);
+        chatInput.value = '';
+        scrollToBottom();
+
+        const botLoading = document.createElement('div');
+        botLoading.className = 'chat-bubble chat-bot';
+        botLoading.innerHTML = '<i>Thinking...</i>';
+        chatMessages.appendChild(botLoading);
+        scrollToBottom();
+
+        try {{
+          const res = await fetch('{url_for("api_chat")}', {{
+            method: 'POST',
+            headers: {{ 'Content-Type': 'application/json' }},
+            body: JSON.stringify({{ message: text }})
+          }});
+          const data = await res.json();
+          botLoading.innerHTML = (data.response || 'No response').replace(/\\n/g, '<br>');
+        }} catch(e) {{
+          botLoading.textContent = 'Sorry, could not connect to server.';
+        }}
+        scrollToBottom();
+      }}
+
+      chatForm.addEventListener('submit', function(e) {{
+        e.preventDefault();
+        const text = chatInput.value.trim();
+        if (!text) return;
+        submitAsync(text);
+      }});
+    </script>
+    """
+    return render_template_string(PAGE, content=content)
+
+@app.route("/api/chat", methods=["POST"])
+def api_chat():
+    data = request.get_json(silent=True) or request.form
+    msg = data.get("message", "") if hasattr(data, "get") else ""
+    return jsonify({"response": get_bot_response(msg)})
+
+@app.route("/support", methods=["GET", "POST"])
+def support():
+    u = current_user()
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+        email = request.form.get("email", "").strip()
+        category = request.form.get("category", "General").strip()
+        subject = request.form.get("subject", "").strip()
+        message = request.form.get("message", "").strip()
+
+        if not name or not email or not subject or not message:
+            flash("Please fill in all required fields.")
+            return redirect(url_for("support"))
+
+        conn = db()
+        user_id = u["id"] if u else None
+        conn.execute(
+            """INSERT INTO support_tickets (user_id, name, email, category, subject, message, status, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, 'Open', ?)""",
+            (user_id, name, email, category, subject, message, int(time.time()))
+        )
+        conn.commit()
+        conn.close()
+        flash(f"Support ticket submitted successfully! Our campus support team will contact you at {email}.")
+        return redirect(url_for("support"))
+
+    conn = db()
+    my_tickets = []
+    if u:
+        my_tickets = conn.execute(
+            "SELECT * FROM support_tickets WHERE user_id=? OR email=? ORDER BY created_at DESC",
+            (u["id"], u["email"])
+        ).fetchall()
+    conn.close()
+
+    status_badge = {
+        "Open": '<span class="pill badge-open">🟡 Open</span>',
+        "In Review": '<span class="pill badge-progress">🔵 In Review</span>',
+        "Resolved": '<span class="pill badge-resolved">🟢 Resolved</span>'
+    }
+
+    tickets_html = ""
+    if my_tickets:
+        tickets_html = '<div class="card" style="margin-top:18px;"><h2>📂 Your Submitted Tickets</h2>' + "".join(
+            f"""<div class="rank" style="padding:12px 0;display:block;">
+                  <div class="row space">
+                    <div><b>#{t['id']} {esc(t['subject'])}</b> <span class="pill small">{esc(t['category'])}</span></div>
+                    {status_badge.get(t['status'], t['status'])}
+                  </div>
+                  <p class="muted small" style="margin:6px 0;">Submitted {time_ago(t['created_at'])} · {esc(t['message'])}</p>
+                  {f'<p class="small" style="color:var(--ok);background:#ecfdf5;padding:6px 10px;border-radius:8px;margin:4px 0;"><b>Admin Note:</b> {esc(t["admin_notes"])}</p>' if t['admin_notes'] else ''}
+                </div>"""
+            for t in my_tickets
+        ) + '</div>'
+
+    default_name = esc(u["name"]) if u else ""
+    default_email = esc(u["email"]) if u else ""
+
+    content = f"""
+    <div class="card hero">
+      <div class="row space">
+        <div>
+          <h1>💬 Campus Help & Support Desk</h1>
+          <p class="muted">Need help with your account, meal disputes, lost items, or campus facilities? Submit a ticket or browse FAQs.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <main>
+        <div class="card">
+          <h2>📝 Submit a Support Request</h2>
+          <p class="muted small">Tickets are monitored daily by campus student coordinators and facility admins.</p>
+          <form method="post" action="{url_for('support')}" style="margin-top:14px;">
+            <div class="row" style="gap:12px;">
+              <div style="flex:1;">
+                <label>Your Name *</label>
+                <input type="text" name="name" value="{default_name}" placeholder="John Doe" required />
+              </div>
+              <div style="flex:1;">
+                <label>Campus Email *</label>
+                <input type="email" name="email" value="{default_email}" placeholder="student@{UNIVERSITY_DOMAIN}" required />
+              </div>
+            </div>
+
+            <label>Category *</label>
+            <select name="category" required>
+              <option value="General">General Inquiry</option>
+              <option value="Account & Login">Account & Login</option>
+              <option value="Mess & Food Dispute">Mess & Food Issue</option>
+              <option value="Marketplace Dispute">Marketplace / Karma Dispute</option>
+              <option value="Facility & Maintenance">Hostel / Facility Escalation</option>
+              <option value="Safety & Harassment">Safety & Moderation Report</option>
+              <option value="Bug Report">Website Bug / Feedback</option>
+            </select>
+
+            <label>Subject *</label>
+            <input type="text" name="subject" placeholder="Brief summary of your issue..." required />
+
+            <label>Detailed Message *</label>
+            <textarea name="message" placeholder="Please describe what happened, relevant room/location, and how we can assist..." required></textarea>
+
+            <button type="submit" class="btn primary" style="width:100%;margin-top:8px;padding:12px;font-weight:600;">Submit Ticket</button>
+          </form>
+        </div>
+
+        {tickets_html}
+
+        <div class="card" style="margin-top:18px;">
+          <h2>❓ Frequently Asked Questions</h2>
+          <div class="faq-item">
+            <div class="faq-q"><span>How do I earn Karma Points?</span></div>
+            <div class="faq-a">You start with 20 karma points upon registration. You earn karma whenever another student claims an item you list on the Marketplace or when you hand off surplus food.</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q"><span>How does the Campus Reputation system work?</span></div>
+            <div class="faq-a">Reputation is earned when you post verified campus issues that get solved (+10), or when fellow students vote your reports as useful (+2). False reports reduce reputation (-5).</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q"><span>Who can post Food Rescue items?</span></div>
+            <div class="faq-a">Campus admins, mess managers, and event organizers can post surplus food directly to prevent food waste. Any verified student can claim it.</div>
+          </div>
+          <div class="faq-item">
+            <div class="faq-q"><span>Can I post campus issues anonymously?</span></div>
+            <div class="faq-a">Yes! When creating a post, toggle the 'Post anonymously' checkbox to protect your identity from public peers.</div>
+          </div>
+        </div>
+      </main>
+
+      <aside class="side">
+        <div class="card" style="background:#fff1f2;border-color:#fecdd3;">
+          <h3 style="color:var(--danger);">🚨 Emergency Hotlines</h3>
+          <p class="small" style="margin:8px 0;"><b>Campus Security:</b> +91 1800-CAMPUS</p>
+          <p class="small" style="margin:8px 0;"><b>Medical / Ambulance:</b> Ext 108 / 112</p>
+          <p class="small" style="margin:8px 0;"><b>Chief Warden Office:</b> Ext 404</p>
+          <p class="small muted">Available 24/7 for urgent on-campus safety & medical needs.</p>
+        </div>
+
+        <div class="card">
+          <h3>🕒 Support Desk Hours</h3>
+          <p class="small muted"><b>Online Tickets:</b> Mon - Sat (9 AM - 8 PM)</p>
+          <p class="small muted"><b>Response Time:</b> Usually within 2-4 hours</p>
+          <p class="small muted"><b>Office:</b> Student Affairs Building, Room 102</p>
+        </div>
+
+        <div class="card">
+          <h3>🤖 Need Instant Answers?</h3>
+          <p class="small muted">Our AI campus assistant is available 24/7 to answer common questions and check live campus data.</p>
+          <a class="btn primary" style="display:block;text-align:center;margin-top:10px;" href="{url_for('chatbot')}">Ask CampusBot →</a>
+        </div>
+      </aside>
+    </div>
+    """
+    return render_template_string(PAGE, content=content)
+
+@app.route("/admin/support")
+@admin_required
+def admin_support():
+    conn = db()
+    tickets = conn.execute("SELECT * FROM support_tickets ORDER BY created_at DESC").fetchall()
+    conn.close()
+
+    status_badge = {
+        "Open": '<span class="pill badge-open">🟡 Open</span>',
+        "In Review": '<span class="pill badge-progress">🔵 In Review</span>',
+        "Resolved": '<span class="pill badge-resolved">🟢 Resolved</span>'
+    }
+
+    rows = "".join(
+        f"""<div class="card">
+              <div class="row space">
+                <div><b>#{t['id']} {esc(t['subject'])}</b> <span class="pill small">{esc(t['category'])}</span></div>
+                {status_badge.get(t['status'], t['status'])}
+              </div>
+              <p class="muted small">From {esc(t['name'])} ({esc(t['email'])}) · {time_ago(t['created_at'])}</p>
+              <p>{esc(t['message'])}</p>
+              <div class="actions">
+                <a class="btn small primary" href="{url_for('admin_ticket_status', ticket_id=t['id'], status='In Review')}">Mark In Review</a>
+                <a class="btn small" style="background:#059669;color:#fff;" href="{url_for('admin_ticket_status', ticket_id=t['id'], status='Resolved')}">Mark Resolved</a>
+                <a class="btn small danger" href="{url_for('admin_ticket_status', ticket_id=t['id'], status='Open')}">Reopen</a>
+              </div>
+            </div>"""
+        for t in tickets
+    )
+    content = f"""<h1>Support Desk Queue</h1><p class="muted"><a href="{url_for('admin')}">← Back to Admin Dashboard</a></p>{rows or '<div class="card empty">No tickets in queue.</div>'}"""
+    return render_template_string(PAGE, content=content)
+
+@app.route("/admin/support/<int:ticket_id>/<status>")
+@admin_required
+def admin_ticket_status(ticket_id, status):
+    if status in ["Open", "In Review", "Resolved"]:
+        conn = db()
+        conn.execute("UPDATE support_tickets SET status=? WHERE id=?", (status, ticket_id))
+        conn.commit()
+        conn.close()
+        flash(f"Ticket #{ticket_id} marked as {status}.")
+    return redirect(url_for("admin_support"))
 
 def time_ago(ts):
     d=max(0,int(time.time())-ts)
